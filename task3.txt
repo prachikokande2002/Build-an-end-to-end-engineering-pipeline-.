@@ -1,0 +1,189 @@
+house_price_pipeline/
+│
+├── dags/
+│   └── house_price_dag.py
+│
+├── scripts/
+│   ├── extract.py
+│   ├── transform.py
+│   ├── load.py
+│   ├── validation.py
+│
+├── config/
+│   └── config.py
+│
+├── logs/
+│
+├── data/
+│   └── house_prices.csv
+│
+├── requirements.txt
+└── main.py
+--------------------------------config/config.py--------------------------------------------
+DB_CONFIG = {
+    "username": "postgres",
+    "password": "your_password",
+    "host": "localhost",
+    "port": "5432",
+    "database": "real_estate_db"
+}
+
+FILE_PATH = "data/house_prices.csv"
+TABLE_NAME = "house_prices"
+-------------------------------script extract--------------------------------------------
+
+import pandas as pd
+import logging
+
+def extract_data(file_path):
+    try:
+        df = pd.read_csv(file_path)
+        logging.info("Data extraction successful")
+        return df
+    except Exception as e:
+        logging.error(f"Extraction failed: {e}")
+        raise
+------------------------------scripts /transform----------------------------------
+import pandas as pd
+import logging
+
+def transform_data(df):
+
+    try:
+        # Remove duplicates
+        df = df.drop_duplicates()
+
+        # Fill missing numeric values with median
+        numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
+        for col in numeric_cols:
+            df[col] = df[col].fillna(df[col].median())
+
+        # Remove rows with missing SalePrice
+        df = df.dropna(subset=["SalePrice"])
+
+        # Feature Engineering
+        if "GrLivArea" in df.columns:
+            df["price_per_sqft"] = df["SalePrice"] / df["GrLivArea"]
+
+        # Standardize column names
+        df.columns = df.columns.str.lower()
+
+        logging.info("Data transformation successful")
+        return df
+
+    except Exception as e:
+        logging.error(f"Transformation failed: {e}")
+        raise
+----------------------------------scripts/validation.py--------------------------
+
+
+import logging
+
+def validate_data(df):
+
+    try:
+        assert df["saleprice"].min() > 0, "Invalid SalePrice found"
+        assert df.isnull().sum().sum() == 0, "Missing values exist"
+
+        logging.info("Data validation passed")
+        print("Data Validation Passed")
+
+    except Exception as e:
+        logging.error(f"Validation failed: {e}")
+        raise
+
+-----------------------------scripts/load.py------------------------------------------
+
+from sqlalchemy import create_engine
+import logging
+
+def load_data(df, db_config, table_name):
+
+    try:
+        connection_string = f"postgresql://{db_config['username']}:{db_config['password']}@{db_config['host']}:{db_config['port']}/{db_config['database']}"
+        
+        engine = create_engine(connection_string)
+
+        df.to_sql(
+            table_name,
+            engine,
+            if_exists="replace",
+            index=False
+        )
+
+        logging.info("Data loaded successfully")
+        print("Data Loaded Successfully")
+
+    except Exception as e:
+        logging.error(f"Loading failed: {e}")
+        raise
+
+-----------------------------main.py--------------------------
+import logging
+from scripts.extract import extract_data
+from scripts.transform import transform_data
+from scripts.load import load_data
+from scripts.validation import validate_data
+from config.config import DB_CONFIG, FILE_PATH, TABLE_NAME
+
+logging.basicConfig(
+    filename="logs/pipeline.log",
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
+
+def run_pipeline():
+
+    print("Pipeline Started...")
+
+    df = extract_data(FILE_PATH)
+    df = transform_data(df)
+    validate_data(df)
+    load_data(df, DB_CONFIG, TABLE_NAME)
+
+    print("Pipeline Completed Successfully!")
+
+if __name__ == "__main__":
+    run_pipeline()
+
+--------------------------------------airflow dag---------------------
+from airflow import DAG
+from airflow.operators.python import PythonOperator
+from datetime import datetime
+import sys
+
+sys.path.append("/path/to/house_price_pipeline")
+
+from main import run_pipeline
+
+default_args = {
+    "owner": "prachi",
+    "start_date": datetime(2024, 1, 1),
+    "retries": 1
+}
+
+with DAG(
+    dag_id="house_price_etl_pipeline",
+    default_args=default_args,
+    schedule_interval="@daily",
+    catchup=False
+) as dag:
+
+    run_etl = PythonOperator(
+        task_id="run_full_pipeline",
+        python_callable=run_pipeline
+    )
+
+    run_etl
+
+----------------------------------requirements.txt-----------------------------------------
+
+pandas
+sqlalchemy
+psycopg2
+apache-airflow
+
+-------------------------PostgreSQL table-----------------------
+create database real_estate_db;------------------------
+
+
